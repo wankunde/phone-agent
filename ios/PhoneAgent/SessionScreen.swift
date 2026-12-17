@@ -35,7 +35,7 @@ struct SessionScreen: View {
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
-                        Task { await model.acquireControl(action: "renew") }
+                        Task { try? await model.acquireControl(action: "renew") }
                     } label: {
                         Image(systemName: model.connected ? "bolt.horizontal.circle.fill" : "bolt.slash")
                             .foregroundStyle(model.connected ? .green : .secondary)
