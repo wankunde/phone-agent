@@ -1,0 +1,152 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: Runtime ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build embedded web client
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Test Go runtime
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Build runtime binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w" \
+            -o "dist/phone-agent-${GOOS}-${GOARCH}" \
+            ./cmd/phone-agent
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  ios:
+    name: iOS unsigned debug IPA
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test shared Swift package
+        run: swift test --package-path ios/PhoneAgentCore
+
+      - name: Build app without signing
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/PhoneAgent.xcodeproj \
+            -scheme PhoneAgent \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphoneos/PhoneAgent.app"
+          test -d "$APP_PATH"
+          mkdir -p "$RUNNER_TEMP/Payload" dist
+          ditto "$APP_PATH" "$RUNNER_TEMP/Payload/PhoneAgent.app"
+          (
+            cd "$RUNNER_TEMP"
+            zip -qry "$GITHUB_WORKSPACE/dist/PhoneAgent-ios-debug-unsigned.ipa" Payload
+          )
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$APP_PATH" \
+            "$GITHUB_WORKSPACE/dist/PhoneAgent-ios-debug-unsigned.app.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [runtime, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            sha256sum \
+              phone-agent-darwin-amd64 \
+              phone-agent-darwin-arm64 \
+              phone-agent-linux-amd64 \
+              phone-agent-linux-arm64 \
+              PhoneAgent-ios-debug-unsigned.ipa \
+              PhoneAgent-ios-debug-unsigned.app.zip \
+              > SHA256SUMS
+          )
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Phone Agent $RELEASE_TAG" \
+            --generate-notes

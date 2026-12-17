@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <link rel="stylesheet" href="xterm.css">
+  <style>
+    html, body, #terminal { width: 100%; height: 100%; margin: 0; background: #0b0f13; overflow: hidden; }
+    #terminal { padding: 8px 6px; box-sizing: border-box; }
+    .xterm .xterm-viewport { background: #0b0f13 !important; }
+  </style>
+  <script src="xterm.js"></script>
+  <script src="addon-fit.js"></script>
+</head>
+<body>
+  <div id="terminal"></div>
+  <script>
+    let enabled = false;
+    let initialized = false;
+    const terminal = new Terminal({
+      cursorBlink: true,
+      convertEol: true,
+      fontFamily: '"SFMono-Regular", Menlo, monospace',
+      fontSize: 12,
+      theme: {
+        background: '#0b0f13',
+        foreground: '#dce4dc',
+        cursor: '#8be0b0',
+        selectionBackground: '#345348'
+      }
+    });
+    const fit = new FitAddon.FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(document.getElementById('terminal'));
+    try { fit.fit(); } catch (_) {}
+    initialized = true;
+    const resize = () => {
+      try { fit.fit(); } catch (_) {}
+    };
+    window.addEventListener('resize', resize);
+    if (window.ResizeObserver) new ResizeObserver(resize).observe(document.body);
+    terminal.onData(data => {
+      if (enabled && window.webkit?.messageHandlers?.input) {
+        window.webkit.messageHandlers.input.postMessage(data);
+      }
+    });
+    terminal.onResize(({ cols, rows }) => {
+      if (enabled && initialized && window.webkit?.messageHandlers?.resize) {
+        window.webkit.messageHandlers.resize.postMessage({ cols, rows });
+      }
+    });
+    window.phoneAgentWrite = messages => {
+      for (const encoded of messages) {
+        const raw = atob(encoded);
+        const bytes = new Uint8Array(raw.length);
+        for (let index = 0; index < raw.length; index++) bytes[index] = raw.charCodeAt(index);
+        terminal.write(bytes);
+      }
+    };
+    window.phoneAgentSetEnabled = value => { enabled = Boolean(value); };
+  </script>
+</body>
+</html>

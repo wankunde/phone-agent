@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    name: Web and Go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web client
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm run build
+
+      - name: Check embedded web assets
+        run: git diff --exit-code -- internal/webdist/dist
+
+      - name: Verify Go runtime
+        run: |
+          go vet ./...
+          go test -race ./...
+          go build -o /tmp/phone-agent ./cmd/phone-agent
+
+  ios:
+    name: iOS unsigned debug IPA
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Test shared Swift package
+        run: swift test --package-path ios/PhoneAgentCore
+
+      - name: Build app without signing
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/PhoneAgent.xcodeproj \
+            -scheme PhoneAgent \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphoneos/PhoneAgent.app"
+          test -d "$APP_PATH"
+          mkdir -p "$RUNNER_TEMP/Payload" dist
+          ditto "$APP_PATH" "$RUNNER_TEMP/Payload/PhoneAgent.app"
+          (
+            cd "$RUNNER_TEMP"
+            zip -qry "$GITHUB_WORKSPACE/dist/PhoneAgent-ios-debug-unsigned.ipa" Payload
+          )
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$APP_PATH" \
+            "$GITHUB_WORKSPACE/dist/PhoneAgent-ios-debug-unsigned.app.zip"
+          (
+            cd dist
+            shasum -a 256 \
+              PhoneAgent-ios-debug-unsigned.ipa \
+              PhoneAgent-ios-debug-unsigned.app.zip \
+              > SHA256SUMS
+          )
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-debug
+          path: dist/*
+          if-no-files-found: error
+
+  publish-ios-test:
+    name: Publish rolling iOS test build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [runtime, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-unsigned-debug
+          path: dist
+
+      - name: Update ios-test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh release delete ios-test --yes --cleanup-tag || true
+          gh release create ios-test dist/* \
+            --target "$TARGET_SHA" \
+            --title "iOS test build" \
+            --prerelease \
+            --notes "Rolling unsigned Debug IPA built from main commit \`$TARGET_SHA\`. It permits LAN HTTP only for local testing. Sign it with Sideloadly or AltStore before installing."

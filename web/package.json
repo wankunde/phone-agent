@@ -1,0 +1,28 @@
+{
+  "name": "phone-agent-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "check": "tsc -b"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^5.0.2",
+    "rollup": "npm:@rollup/wasm-node@4.71.1",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.4"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@4.71.1"
+  }
+}
