@@ -55,7 +55,7 @@ curl -fsSL \
 
 ## 获取 iPhone 测试版
 
-GitHub Actions 每次更新 `main` 后都会构建一个未签名的 Debug IPA，并发布到可重复下载的 [ios-test Release](https://github.com/wankunde/phone-agent/releases/tag/ios-test)：
+在 Pull Request 上添加名为 `release` 的标签后，GitHub Actions 才会运行测试并构建未签名的 Debug IPA。没有该标签时，构建任务直接跳过；标签保留期间继续推送提交会重新构建。仓库内分支的构建结果会发布到可重复下载的 [ios-test Release](https://github.com/wankunde/phone-agent/releases/tag/ios-test)：
 
 ```text
 https://github.com/wankunde/phone-agent/releases/download/ios-test/PhoneAgent-ios-debug-unsigned.ipa
@@ -73,8 +73,8 @@ https://github.com/wankunde/phone-agent/releases/download/ios-test/PhoneAgent-io
 
 ## 自动化构建与发布
 
-- [CI](https://github.com/wankunde/phone-agent/actions/workflows/ci.yml) 在 `main`、Pull Request 和手动触发时运行 Web 类型检查与构建、Go race 测试、Swift Package 测试和 iOS 真机 Debug 编译。
-- `main` 上 CI 成功后，会更新 `ios-test` 预发布包。部署流程会先删除并重建这个滚动测试 Tag，因此其下载 URL 保持不变。
+- [CI](https://github.com/wankunde/phone-agent/actions/workflows/ci.yml) 只在 Pull Request 带有 `release` 标签时运行 Web 类型检查与构建、Go race 测试、Swift Package 测试和 iOS 真机 Debug 编译。添加其他标签、不带标签的 PR、普通分支推送都不会启动构建。
+- 同仓库分支的 `release` 标签 PR 构建成功后，会更新 `ios-test` 预发布包。部署流程会先删除并重建这个滚动测试 Tag，因此其下载 URL 保持不变。Fork PR 的结果只保留在该次 Actions 运行中，不写入仓库 Release。
 - 推送 `v*` 标签会触发 [Release](https://github.com/wankunde/phone-agent/actions/workflows/release.yml)，构建 `darwin-arm64`、`darwin-amd64`、`linux-amd64`、`linux-arm64` 四个 Runtime 二进制、未签名 iOS Debug 包和统一的 `SHA256SUMS`。
 
 ## 构建

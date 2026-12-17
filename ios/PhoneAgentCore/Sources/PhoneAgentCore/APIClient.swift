@@ -4,6 +4,11 @@ public struct APIError: Error, LocalizedError, Sendable {
     public let status: Int
     public let message: String
 
+    public init(status: Int, message: String) {
+        self.status = status
+        self.message = message
+    }
+
     public var errorDescription: String? { message }
 }
 

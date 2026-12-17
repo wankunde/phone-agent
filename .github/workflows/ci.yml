@@ -1,10 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
+    types: [labeled, synchronize, reopened]
 
 permissions:
   contents: read
@@ -16,6 +14,7 @@ concurrency:
 jobs:
   runtime:
     name: Web and Go
+    if: contains(github.event.pull_request.labels.*.name, 'release')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +48,7 @@ jobs:
 
   ios:
     name: iOS unsigned debug IPA
+    if: contains(github.event.pull_request.labels.*.name, 'release')
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -104,7 +104,9 @@ jobs:
 
   publish-ios-test:
     name: Publish rolling iOS test build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'release')
     needs: [runtime, ios]
     runs-on: ubuntu-latest
     permissions:
@@ -119,7 +121,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TARGET_SHA: ${{ github.sha }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           gh release delete ios-test --yes --cleanup-tag || true
@@ -127,4 +130,4 @@ jobs:
             --target "$TARGET_SHA" \
             --title "iOS test build" \
             --prerelease \
-            --notes "Rolling unsigned Debug IPA built from main commit \`$TARGET_SHA\`. It permits LAN HTTP only for local testing. Sign it with Sideloadly or AltStore before installing."
+            --notes "Rolling unsigned Debug IPA built from PR #$PR_NUMBER at commit \`$TARGET_SHA\`. It permits LAN HTTP only for local testing. Sign it with Sideloadly or AltStore before installing."
